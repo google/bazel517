@@ -17,9 +17,13 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+import email.parser
 import pathlib
 import shutil
 import zipfile
+
+import packaging.utils
+import packaging.version
 
 from . import _bazel, _config, _metadata
 
@@ -89,13 +93,111 @@ def install() -> None:
 """
 
 
-def _find_record_arcname(zf: zipfile.ZipFile, wheel_name: str) -> str:
+def _find_dist_info_entry(
+    zf: zipfile.ZipFile,
+    suffix: str,
+    wheel_name: str,
+) -> str:
     for arcname in zf.namelist():
-        if arcname.endswith(".dist-info/RECORD"):
+        if (
+            arcname.count("/") == 1
+            and arcname.endswith(suffix)
+            and not arcname.startswith(".")
+        ):
             return arcname
-    raise _bazel.BazelError(
-        f"Wheel {wheel_name!r} is missing a .dist-info/RECORD entry."
-    )
+    raise _bazel.BazelError(f"Wheel {wheel_name!r} is missing a {suffix} entry.")
+
+
+def _canonical_wheel_filename(wheel_path: pathlib.Path) -> str:
+    """Return a PEP 427-valid wheel filename matching the archive's metadata.
+
+    Stamped `rules_python` `py_wheel` targets output filenames containing
+    unresolved placeholders (such as `{STABLE_VERSION}`) because Bazel fixes
+    action output paths during analysis, while `.dist-info/METADATA` inside the
+    wheel already holds the resolved version.
+    """
+    with zipfile.ZipFile(wheel_path, mode="r") as zf:
+        metadata_arcname = _find_dist_info_entry(
+            zf, ".dist-info/METADATA", wheel_path.name
+        )
+        # METADATA and WHEEL use RFC 822 email headers (e.g., repeated Tag lines).
+        metadata_msg = email.parser.BytesParser().parsebytes(zf.read(metadata_arcname))
+        raw_name = metadata_msg.get("Name")
+        raw_version = metadata_msg.get("Version")
+        if not raw_name or not raw_version:
+            raise _bazel.BazelError(
+                f"Wheel {wheel_path.name!r} METADATA is missing Name or Version."
+            )
+        try:
+            norm_version = _config.version_filename_component(raw_version)
+        except packaging.version.InvalidVersion as exc:
+            raise _bazel.BazelError(
+                f"Invalid version in METADATA for {wheel_path.name!r}: {raw_version!r}"
+            ) from exc
+
+        try:
+            parsed_name, parsed_version, _, _ = packaging.utils.parse_wheel_filename(
+                wheel_path.name
+            )
+        except packaging.utils.InvalidWheelFilename:
+            pass
+        else:
+            # Filename already PEP 427 compliant
+            if parsed_name == packaging.utils.canonicalize_name(
+                raw_name
+            ) and parsed_version == packaging.version.Version(norm_version):
+                return wheel_path.name
+
+        # Filename is not PEP 427 compliant. Read .dist-info/WHEEL to generate.
+        wheel_arcname = _find_dist_info_entry(zf, ".dist-info/WHEEL", wheel_path.name)
+        wheel_msg = email.parser.BytesParser().parsebytes(zf.read(wheel_arcname))
+        raw_tags = [t.strip() for t in wheel_msg.get_all("Tag", ()) if t.strip()]
+        if not raw_tags:
+            raise _bazel.BazelError(
+                f"Wheel {wheel_path.name!r} WHEEL metadata is missing Tag entries."
+            )
+
+        py_tags: set[str] = set()
+        abi_tags: set[str] = set()
+        plat_tags: set[str] = set()
+        tag_triples: set[tuple[str, str, str]] = set()
+        for raw_tag in raw_tags:
+            parts = raw_tag.split("-")
+            if len(parts) != 3:
+                raise _bazel.BazelError(
+                    f"Invalid WHEEL Tag entry in {wheel_path.name!r}: {raw_tag!r}"
+                )
+            tag_triples.add((parts[0], parts[1], parts[2]))
+            py_tags.add(parts[0])
+            abi_tags.add(parts[1])
+            plat_tags.add(parts[2])
+
+        if len(py_tags) * len(abi_tags) * len(plat_tags) != len(tag_triples):
+            raise _bazel.BazelError(
+                f"WHEEL Tag entries in {wheel_path.name!r} cannot be compressed "
+                f"into a single PEP 425 tag set: {raw_tags!r}"
+            )
+
+        norm_name = _config.distribution_filename_component(raw_name)
+        tag_part = (
+            f"{'.'.join(sorted(py_tags))}"
+            f"-{'.'.join(sorted(abi_tags))}"
+            f"-{'.'.join(sorted(plat_tags))}"
+        )
+        build_tag = (wheel_msg.get("Build") or "").strip()
+        if build_tag:
+            candidate = f"{norm_name}-{norm_version}-{build_tag}-{tag_part}.whl"
+        else:
+            candidate = f"{norm_name}-{norm_version}-{tag_part}.whl"
+
+    try:
+        packaging.utils.parse_wheel_filename(candidate, validate_order=True)
+    except packaging.utils.InvalidWheelFilename as exc:
+        raise _bazel.BazelError(
+            f"Constructed invalid wheel filename {candidate!r} "
+            f"from {wheel_path.name!r}."
+        ) from exc
+    return candidate
 
 
 def build_standard_wheel(
@@ -109,7 +211,7 @@ def build_standard_wheel(
         editable=False,
     )
     wheel_dir.mkdir(parents=True, exist_ok=True)
-    dest_path = wheel_dir / build_res.wheel_path.name
+    dest_path = wheel_dir / _canonical_wheel_filename(build_res.wheel_path)
     shutil.copy2(build_res.wheel_path, dest_path)
     return dest_path.name
 
@@ -133,7 +235,7 @@ def build_editable_wheel(
     )
 
     wheel_dir.mkdir(parents=True, exist_ok=True)
-    dest_path = wheel_dir / build_res.wheel_path.name
+    dest_path = wheel_dir / _canonical_wheel_filename(build_res.wheel_path)
 
     record_entries: list[tuple[str, str, int | str]] = []
 
@@ -143,7 +245,9 @@ def build_editable_wheel(
             dest_path, mode="w", compression=zipfile.ZIP_DEFLATED
         ) as dst_zf,
     ):
-        record_arcname = _find_record_arcname(src_zf, build_res.wheel_path.name)
+        record_arcname = _find_dist_info_entry(
+            src_zf, ".dist-info/RECORD", build_res.wheel_path.name
+        )
         dist_info_prefix = record_arcname.removesuffix(".dist-info/RECORD")
         dist_name = dist_info_prefix.split("-", maxsplit=1)[0]
         norm_name = _config.distribution_filename_component(dist_name)

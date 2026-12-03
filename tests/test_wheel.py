@@ -26,6 +26,7 @@ import textwrap
 from typing import Any
 import zipfile
 
+import packaging.utils
 import pytest
 
 import bazel517
@@ -161,6 +162,191 @@ def test_build_wheel_error_conditions(
     fake_bazel_factory(tmp_path, project_dir, **setup_kwargs)
     with pytest.raises(bazel517.BazelError, match=expected_match):
         bazel517.build_wheel(str(tmp_path / "out"))
+
+
+@pytest.mark.parametrize(
+    ("wheel_filename", "wheel_metadata", "wheel_file_contents", "expected_name"),
+    [
+        pytest.param(
+            "mypkg-{STABLE_VERSION}-py3-none-any.whl",
+            "Metadata-Version: 2.4\nName: my-pkg\nVersion: 1.2.3\n",
+            "Wheel-Version: 1.0\nTag: py3-none-any\n",
+            "my_pkg-1.2.3-py3-none-any.whl",
+            id="stamped-placeholder",
+        ),
+        pytest.param(
+            "mypkg-{STABLE_VERSION}-cp312-cp312-linux_x86_64.whl",
+            "Metadata-Version: 2.4\nName: mypkg\nVersion: 2.0.0rc1\n",
+            (
+                "Wheel-Version: 1.0\n"
+                "Build: 42\n"
+                "Tag: cp313-abi3-manylinux_2_17_x86_64\n"
+                "Tag: cp312-abi3-manylinux_2_17_x86_64\n"
+                "Tag: cp313-abi3-manylinux_2_28_x86_64\n"
+                "Tag: cp312-abi3-manylinux_2_28_x86_64\n"
+            ),
+            "mypkg-2.0.0rc1-42-cp312.cp313-abi3-manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+            id="multi-tag-and-build-number",
+        ),
+        pytest.param(
+            "mypkg-0.0.0-py3-none-any.whl",
+            "Metadata-Version: 2.4\nName: mypkg\nVersion: 1.5.0\n",
+            "Wheel-Version: 1.0\nTag: py3-none-any\n",
+            "mypkg-1.5.0-py3-none-any.whl",
+            id="version-mismatch-with-metadata",
+        ),
+    ],
+)
+def test_build_wheel_canonicalizes_stamped_filename(
+    project_dir: pathlib.Path,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_bazel_factory: conftest.FakeBazelFactory,
+    wheel_filename: str,
+    wheel_metadata: str,
+    wheel_file_contents: str,
+    expected_name: str,
+) -> None:
+    monkeypatch.chdir(project_dir)
+    fake_bazel_factory(
+        tmp_path,
+        project_dir,
+        wheel_filename=wheel_filename,
+        wheel_metadata=wheel_metadata,
+        wheel_file_contents=wheel_file_contents,
+    )
+    wheel_out = tmp_path / "wheels_stamped"
+    whl_name = bazel517.build_wheel(str(wheel_out))
+    assert whl_name == expected_name
+    assert (wheel_out / whl_name).is_file()
+    packaging.utils.parse_wheel_filename(whl_name, validate_order=True)
+
+
+@pytest.mark.parametrize(
+    ("setup_kwargs", "expected_match"),
+    [
+        (
+            {
+                "wheel_filename": "mypkg-{STABLE_VERSION}-py3-none-any.whl",
+                "include_metadata": False,
+            },
+            "is missing a .dist-info/METADATA entry",
+        ),
+        (
+            {
+                "wheel_filename": "mypkg-{STABLE_VERSION}-py3-none-any.whl",
+                "include_wheel_file": False,
+            },
+            "is missing a .dist-info/WHEEL entry",
+        ),
+        (
+            {
+                "wheel_filename": "mypkg-{STABLE_VERSION}-py3-none-any.whl",
+                "wheel_metadata": "Metadata-Version: 2.4\nName: mypkg\n",
+            },
+            "METADATA is missing Name or Version",
+        ),
+        (
+            {
+                "wheel_filename": "mypkg-{STABLE_VERSION}-py3-none-any.whl",
+                "wheel_metadata": (
+                    "Metadata-Version: 2.4\nName: mypkg\nVersion: bad!ver\n"
+                ),
+            },
+            "Invalid version in METADATA",
+        ),
+        (
+            {
+                "wheel_filename": "mypkg-{STABLE_VERSION}-py3-none-any.whl",
+                "wheel_file_contents": "Wheel-Version: 1.0\n",
+            },
+            "WHEEL metadata is missing Tag entries",
+        ),
+        (
+            {
+                "wheel_filename": "mypkg-{STABLE_VERSION}-py3-none-any.whl",
+                "wheel_file_contents": "Wheel-Version: 1.0\nTag: malformed_tag\n",
+            },
+            "Invalid WHEEL Tag entry",
+        ),
+        (
+            {
+                "wheel_filename": "mypkg-{STABLE_VERSION}-py3-none-any.whl",
+                "wheel_file_contents": (
+                    "Wheel-Version: 1.0\n"
+                    "Tag: cp313-abi3-manylinux_2_28_x86_64\n"
+                    "Tag: cp312-abi3-manylinux_2_17_x86_64\n"
+                ),
+            },
+            "cannot be compressed into a single PEP 425 tag set",
+        ),
+        (
+            {
+                "wheel_filename": "mypkg-{STABLE_VERSION}-py3-none-any.whl",
+                "wheel_file_contents": (
+                    "Wheel-Version: 1.0\nBuild: bad\nTag: py3-none-any\n"
+                ),
+            },
+            "Constructed invalid wheel filename",
+        ),
+    ],
+)
+def test_build_wheel_stamped_filename_error_conditions(
+    project_dir: pathlib.Path,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_bazel_factory: conftest.FakeBazelFactory,
+    setup_kwargs: Mapping[str, Any],
+    expected_match: str,
+) -> None:
+    monkeypatch.chdir(project_dir)
+    fake_bazel_factory(tmp_path, project_dir, **setup_kwargs)
+    with pytest.raises(bazel517.BazelError, match=expected_match):
+        bazel517.build_wheel(str(tmp_path / "wheels_stamped_err"))
+
+
+def test_build_wheel_ignores_nested_dist_info_metadata(
+    tmp_path: pathlib.Path,
+) -> None:
+    built_whl = tmp_path / "mypkg-{STABLE_VERSION}-py3-none-any.whl"
+    # Build a zip directly so we can place a nested vendored .dist-info entry
+    # ahead of the wheel's top-level .dist-info directory.
+    with zipfile.ZipFile(built_whl, "w") as zf:
+        zf.writestr(
+            "a/vendored.dist-info/METADATA",
+            "Metadata-Version: 2.4\nName: wrong\nVersion: 9.9.9\n",
+        )
+        zf.writestr(
+            "mypkg-1.2.3.dist-info/METADATA",
+            "Metadata-Version: 2.4\nName: mypkg\nVersion: 1.2.3\n",
+        )
+        zf.writestr(
+            "mypkg-1.2.3.dist-info/WHEEL",
+            "Wheel-Version: 1.0\nTag: py3-none-any\n",
+        )
+    assert bazel517._wheel._canonical_wheel_filename(built_whl) == (
+        "mypkg-1.2.3-py3-none-any.whl"
+    )
+
+
+def test_build_editable_canonicalizes_stamped_filename(
+    project_dir: pathlib.Path,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_bazel_factory: conftest.FakeBazelFactory,
+) -> None:
+    monkeypatch.chdir(project_dir)
+    fake_bazel_factory(
+        tmp_path,
+        project_dir,
+        wheel_filename="mypkg-{STABLE_VERSION}-cp313-cp313-linux_x86_64.whl",
+        wheel_metadata="Metadata-Version: 2.4\nName: mypkg\nVersion: 1.2.3\n",
+        wheel_file_contents="Wheel-Version: 1.0\nTag: cp313-cp313-linux_x86_64\n",
+    )
+    edit_out = tmp_path / "editable_stamped"
+    edit_name = bazel517.build_editable(str(edit_out))
+    assert edit_name == "mypkg-1.2.3-cp313-cp313-linux_x86_64.whl"
+    assert (edit_out / edit_name).is_file()
 
 
 def test_bazel_bin_path_resolution_and_bazelisk_fallback_download(

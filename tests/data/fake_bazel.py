@@ -145,14 +145,16 @@ def _handle_build(
             zf.writestr("mypkg/data.json", "{}\n")
             zf.writestr("mypkg/_ext.so", b"\x7fELF-fake-shared-object")
             zf.writestr("mypkg/_ext.pyd", b"MZ-fake-windows-pyd")
-            zf.writestr(
-                "mypkg-0.1.0.dist-info/METADATA",
-                "Metadata-Version: 2.4\nName: mypkg\nVersion: 0.1.0\n",
-            )
-            zf.writestr(
-                "mypkg-0.1.0.dist-info/WHEEL",
-                "Wheel-Version: 1.0\nTag: cp313-cp313-linux_x86_64\n",
-            )
+            if config["include_metadata"]:
+                zf.writestr(
+                    "mypkg-0.1.0.dist-info/METADATA",
+                    config["wheel_metadata"],
+                )
+            if config["include_wheel_file"]:
+                zf.writestr(
+                    "mypkg-0.1.0.dist-info/WHEEL",
+                    config["wheel_file_contents"],
+                )
             if config["include_record"]:
                 zf.writestr("mypkg-0.1.0.dist-info/RECORD", "")
 
