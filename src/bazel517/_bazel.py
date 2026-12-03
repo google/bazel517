@@ -25,7 +25,6 @@ import os
 import pathlib
 import platform
 import re
-import shlex
 import shutil
 import stat
 import subprocess
@@ -312,9 +311,33 @@ def _path_from_bep_file_entry(
     return None
 
 
+def _bep_option_to_args(opt: Mapping[str, Any]) -> Sequence[str]:
+    """Reconstruct argv token(s) from a single BEP `structuredCommandLine` option.
+
+    Bazel's `combinedForm` is the raw flag plus unconverted value rather than a
+    shell-escaped command line: single-token flags (`--define=LABEL=O'Brien`,
+    `--define=GREETING=hello world`) have `=` before any space (or are Starlark
+    flags, which never use two-token syntax), while two-token flags (`-c opt`,
+    `--define MULTI=a b`) join the flag token and value with a single space.
+    """
+    combined = opt.get("combinedForm")
+    if not isinstance(combined, str) or not combined:
+        return ()
+    head, sep, tail = combined.partition(" ")
+    if (
+        sep
+        and "=" not in head
+        and not combined.startswith(("--//", "--@", "--no//", "--no@"))
+    ):
+        return (head, tail)
+    return (combined,)
+
+
 def _parse_bep_events(
     project_root: pathlib.Path,
     bep_path: pathlib.Path,
+    *,
+    parse_canonical_args: bool,
 ) -> tuple[Sequence[pathlib.Path], tuple[str, ...] | None]:
     whl_paths: list[pathlib.Path] = []
     expanded_args: tuple[str, ...] | None = None
@@ -333,6 +356,9 @@ def _parse_bep_events(
                 and candidate not in whl_paths
             ):
                 whl_paths.append(candidate)
+
+        if not parse_canonical_args:
+            continue
 
         cmd_label = (
             event.get("id", {}).get("structuredCommandLine", {}).get("commandLineLabel")
@@ -354,7 +380,7 @@ def _parse_bep_events(
                         or source == "command line options"
                         or source.startswith("expanded from --config=")
                     ):
-                        expanded.extend(shlex.split(str(opt.get("combinedForm", ""))))
+                        expanded.extend(_bep_option_to_args(opt))
             expanded_args = tuple(expanded)
 
     return tuple(whl_paths), expanded_args
@@ -366,12 +392,13 @@ def build_bazel_wheel_target(
     *,
     editable: bool = False,
 ) -> WheelBuildResult:
-    """Build `bazel_cfg.target` and return the `.whl` path and expanded build flags.
+    """Build `bazel_cfg.target` and return the `.whl` path and optional build flags.
 
     Uses `--build_event_json_file` (Build Event Protocol) on `bazel build` so
-    that the `.whl` output path and any `build:`-scoped `.bazelrc` `--config`
-    expansions are captured directly from `bazel build` in a single invocation
-    without running `bazel cquery`.
+    that the `.whl` output path is captured directly in a single invocation
+    without running `bazel cquery`. When `editable=True`, also extracts
+    canonicalized `build:`-scoped `.bazelrc` `--config` expansions for the
+    subsequent `bazel aquery` call; otherwise `expanded_args` is `None`.
     """
     env = _merged_env(bazel_cfg.env)
     bazel_bin = _resolve_bazel_bin(bazel_cfg.bazel_bin, project_root, env)
@@ -392,7 +419,11 @@ def build_bazel_wheel_target(
             env=env,
             check=True,
         )
-        whl_paths, expanded_args = _parse_bep_events(project_root, bep_path)
+        whl_paths, expanded_args = _parse_bep_events(
+            project_root,
+            bep_path,
+            parse_canonical_args=editable,
+        )
 
     if len(whl_paths) != 1:
         raise BazelError(
