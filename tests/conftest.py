@@ -38,7 +38,12 @@ class FakeBazelFactory(Protocol):
         bep_lines: Sequence[str] | None = None,
         create_wheel_file: bool = True,
         include_dir_entry: bool = False,
+        include_metadata: bool = True,
+        include_wheel_file: bool = True,
         include_record: bool = True,
+        wheel_filename: str | None = None,
+        wheel_metadata: str | None = None,
+        wheel_file_contents: str | None = None,
         aquery_actions: Sequence[Mapping[str, Any]] | None = None,
         write_inputs_txt: bool = True,
         extra_input_lines: Sequence[str] = (),
@@ -129,7 +134,12 @@ def _write_fake_bazel(
     bep_lines: Sequence[str] | None = None,
     create_wheel_file: bool = True,
     include_dir_entry: bool = False,
+    include_metadata: bool = True,
+    include_wheel_file: bool = True,
     include_record: bool = True,
+    wheel_filename: str | None = None,
+    wheel_metadata: str | None = None,
+    wheel_file_contents: str | None = None,
     aquery_actions: Sequence[Mapping[str, Any]] | None = None,
     write_inputs_txt: bool = True,
     extra_input_lines: Sequence[str] = (),
@@ -141,7 +151,11 @@ def _write_fake_bazel(
     bin_dir.mkdir(parents=True, exist_ok=True)
     effective_log_dir = log_dir if log_dir is not None else bin_dir
     wheel_bin_dir = workspace_dir / "bazel-out" / "k8-opt" / "bin" / "ci" / "wheel"
-    out_whl = wheel_bin_dir / "mypkg-0.1.0-cp313-cp313-linux_x86_64.whl"
+    out_whl = wheel_bin_dir / (
+        wheel_filename
+        if wheel_filename is not None
+        else "mypkg-0.1.0-cp313-cp313-linux_x86_64.whl"
+    )
     inputs_txt = wheel_bin_dir / "mypkg_wheel_target_wrapped_inputs.txt"
 
     default_actions: list[Mapping[str, Any]] = [
@@ -185,7 +199,19 @@ def _write_fake_bazel(
         "input_lines": input_lines,
         "create_wheel_file": create_wheel_file,
         "include_dir_entry": include_dir_entry,
+        "include_metadata": include_metadata,
+        "include_wheel_file": include_wheel_file,
         "include_record": include_record,
+        "wheel_metadata": (
+            wheel_metadata
+            if wheel_metadata is not None
+            else "Metadata-Version: 2.4\nName: mypkg\nVersion: 0.1.0\n"
+        ),
+        "wheel_file_contents": (
+            wheel_file_contents
+            if wheel_file_contents is not None
+            else "Wheel-Version: 1.0\nTag: cp313-cp313-linux_x86_64\n"
+        ),
         "actions_list": actions_list,
     }
     config_path.write_text(json.dumps(config_payload), encoding="utf-8")
