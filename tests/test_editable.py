@@ -295,6 +295,155 @@ def test_build_editable_bep_canonical_flags_and_edge_cases(
     assert "--//:wheel_build=true" in aquery_args
 
 
+def test_build_editable_bep_preserves_literal_option_values(
+    project_dir: pathlib.Path,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_bazel_factory: conftest.FakeBazelFactory,
+) -> None:
+    monkeypatch.chdir(project_dir)
+    out_whl = (
+        project_dir
+        / "bazel-out"
+        / "k8-opt"
+        / "bin"
+        / "ci"
+        / "wheel"
+        / "mypkg-0.1.0-cp313-cp313-linux_x86_64.whl"
+    )
+    canonical_event = {
+        "id": {"structuredCommandLine": {"commandLineLabel": "canonical"}},
+        "structuredCommandLine": {
+            "commandLineLabel": "canonical",
+            "sections": [
+                {
+                    "sectionLabel": "command options",
+                    "optionList": {
+                        "option": [
+                            {
+                                "combinedForm": "-c opt",
+                                "optionName": "compilation_mode",
+                                "optionValue": "opt",
+                                "source": "command line options",
+                            },
+                            {
+                                "combinedForm": "--keep_going",
+                                "optionName": "keep_going",
+                                "optionValue": "1",
+                                "source": "command line options",
+                            },
+                            {
+                                "combinedForm": "--nokeep_going",
+                                "optionName": "keep_going",
+                                "optionValue": "0",
+                                "source": "command line options",
+                            },
+                            {
+                                "combinedForm": "--define=LABEL=O'Brien",
+                                "optionName": "define",
+                                "optionValue": "LABEL=O'Brien",
+                                "source": "command line options",
+                            },
+                            {
+                                "combinedForm": "--define=GREETING=hello world",
+                                "optionName": "define",
+                                "optionValue": "GREETING=hello world",
+                                "source": "command line options",
+                            },
+                            {
+                                "combinedForm": '--copt=-DNAME="hello world"',
+                                "optionName": "copt",
+                                "optionValue": '-DNAME="hello world"',
+                                "source": "command line options",
+                            },
+                            {
+                                "combinedForm": r"--define=WIN=C:\src\pkg",
+                                "optionName": "define",
+                                "optionValue": r"WIN=C:\src\pkg",
+                                "source": "command line options",
+                            },
+                            {
+                                "combinedForm": "--define=EMPTY=",
+                                "optionName": "define",
+                                "source": "command line options",
+                            },
+                            {
+                                "combinedForm": "--define MULTI=a b'c",
+                                "optionName": "define",
+                                "optionValue": "MULTI=a b'c",
+                                "source": "command line options",
+                            },
+                            {
+                                "combinedForm": "--define ",
+                                "optionName": "define",
+                                "source": "command line options",
+                            },
+                            {
+                                "combinedForm": "--//my pkg:flag=hello world",
+                                "optionName": "//my pkg:flag",
+                                "optionValue": "hello world",
+                            },
+                            {
+                                "combinedForm": "",
+                                "optionName": "blank_combined",
+                                "source": "command line options",
+                            },
+                            {
+                                "optionName": "missing_combined",
+                                "source": "command line options",
+                            },
+                        ]
+                    },
+                }
+            ],
+        },
+    }
+    files_event = {
+        "id": {"namedSet": {"id": "0"}},
+        "namedSetOfFiles": {"files": [{"name": out_whl.name, "uri": out_whl.as_uri()}]},
+    }
+    log_file = tmp_path / "bazel_invocations.jsonl"
+    log_file.unlink(missing_ok=True)
+
+    fake_bazel_factory(
+        tmp_path,
+        project_dir,
+        bep_lines=[json.dumps(canonical_event), json.dumps(files_event)],
+    )
+
+    edit_out = tmp_path / "editable_special_args"
+    edit_name = bazel517.build_editable(str(edit_out))
+    assert (edit_out / edit_name).is_file()
+
+    invocations = [
+        json.loads(line)
+        for line in log_file.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    assert [inv["cmd"] for inv in invocations] == ["build", "aquery"]
+    assert invocations[1]["args"] == [
+        "aquery",
+        'mnemonic("PyWheel", //ci/wheel:mypkg_wheel)',
+        "--output=jsonproto",
+        "--ui_event_filters=-info,-stderr",
+        "--noshow_progress",
+        "-c",
+        "opt",
+        "--keep_going",
+        "--nokeep_going",
+        "--define=LABEL=O'Brien",
+        "--define=GREETING=hello world",
+        '--copt=-DNAME="hello world"',
+        r"--define=WIN=C:\src\pkg",
+        "--define=EMPTY=",
+        "--define",
+        "MULTI=a b'c",
+        "--define",
+        "",
+        "--//my pkg:flag=hello world",
+    ]
+
+
 @pytest.mark.parametrize(
     ("setup_kwargs", "expected_match"),
     [

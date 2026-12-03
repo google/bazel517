@@ -29,6 +29,7 @@ import zipfile
 import pytest
 
 import bazel517
+from bazel517 import _bazel, _config
 import conftest
 
 
@@ -134,6 +135,79 @@ def test_build_wheel_bep_file_entries(
     wheel_out = tmp_path / "wheels_bep"
     whl_name = bazel517.build_wheel(str(wheel_out))
     assert (wheel_out / whl_name).is_file()
+
+
+def test_build_wheel_handles_special_chars_in_bep_canonical_args(
+    project_dir: pathlib.Path,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_bazel_factory: conftest.FakeBazelFactory,
+) -> None:
+    monkeypatch.chdir(project_dir)
+    out_whl = (
+        project_dir
+        / "bazel-out"
+        / "k8-opt"
+        / "bin"
+        / "ci"
+        / "wheel"
+        / "mypkg-0.1.0-cp313-cp313-linux_x86_64.whl"
+    )
+    canonical_event = {
+        "id": {"structuredCommandLine": {"commandLineLabel": "canonical"}},
+        "structuredCommandLine": {
+            "commandLineLabel": "canonical",
+            "sections": [
+                {
+                    "sectionLabel": "command options",
+                    "optionList": {
+                        "option": [
+                            {
+                                "combinedForm": "--define=LABEL=O'Brien",
+                                "optionName": "define",
+                                "optionValue": "LABEL=O'Brien",
+                                "source": "command line options",
+                            },
+                            {
+                                "combinedForm": "--define=GREETING=hello world",
+                                "optionName": "define",
+                                "optionValue": "GREETING=hello world",
+                                "source": "command line options",
+                            },
+                            {
+                                "combinedForm": r"--define=WIN=C:\src\pkg",
+                                "optionName": "define",
+                                "optionValue": r"WIN=C:\src\pkg",
+                                "source": "command line options",
+                            },
+                        ]
+                    },
+                }
+            ],
+        },
+    }
+    files_event = {
+        "id": {"namedSet": {"id": "0"}},
+        "namedSetOfFiles": {"files": [{"name": out_whl.name, "uri": out_whl.as_uri()}]},
+    }
+    fake_bazel_factory(
+        tmp_path,
+        project_dir,
+        bep_lines=[json.dumps(canonical_event), json.dumps(files_event)],
+    )
+
+    wheel_out = tmp_path / "wheels_special_args"
+    whl_name = bazel517.build_wheel(str(wheel_out))
+    assert whl_name == "mypkg-0.1.0-cp313-cp313-linux_x86_64.whl"
+    assert (wheel_out / whl_name).is_file()
+
+    cfg = _config.load_wheel_config(project_dir)
+    build_res = _bazel.build_bazel_wheel_target(
+        cfg.project_root,
+        cfg.bazel,
+        editable=False,
+    )
+    assert build_res.expanded_args is None
 
 
 @pytest.mark.parametrize(
