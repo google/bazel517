@@ -191,6 +191,30 @@ def _parse_readme(
     raise ValueError(f"Unsupported [project].readme value: {raw_readme!r}")
 
 
+def _validate_relative_path(raw: str, field: str) -> None:
+    if not raw or pathlib.Path(raw).is_absolute() or ".." in pathlib.Path(raw).parts:
+        raise ValueError(
+            f"Invalid {field} path (must be relative to project root): {raw!r}"
+        )
+
+
+def _expand_license_pattern(
+    project_root: pathlib.Path,
+    pattern: str,
+) -> list[str]:
+    _validate_relative_path(pattern, "[project].license-files")
+    matches = sorted(
+        path.relative_to(project_root).as_posix()
+        for path in project_root.glob(pattern)
+        if path.is_file()
+    )
+    if not matches:
+        raise FileNotFoundError(
+            f"[project].license-files pattern matched no files: {pattern!r}"
+        )
+    return matches
+
+
 def _parse_project_metadata(
     project_root: pathlib.Path,
     project_table: Mapping[str, Any],
@@ -205,7 +229,12 @@ def _parse_project_metadata(
 
     license_expr: str | None = None
     license_text: str | None = None
-    license_files = list(project_table.get("license-files", ()))
+    license_files: list[str] = []
+    for raw_pattern in project_table.get("license-files", ()):
+        for matched in _expand_license_pattern(project_root, str(raw_pattern)):
+            if matched not in license_files:
+                license_files.append(matched)
+
     raw_license = project_table.get("license")
     if isinstance(raw_license, str):
         license_expr = raw_license
@@ -213,9 +242,13 @@ def _parse_project_metadata(
         if "text" in raw_license:
             license_text = str(raw_license["text"])
         elif "file" in raw_license:
-            lic_file = str(raw_license["file"])
-            if lic_file not in license_files:
-                license_files.append(lic_file)
+            lic_rel = str(raw_license["file"])
+            _validate_relative_path(lic_rel, "[project].license.file")
+            lic_path = project_root / lic_rel
+            license_text = lic_path.read_text(encoding="utf-8")
+            lic_posix = lic_path.relative_to(project_root).as_posix()
+            if lic_posix not in license_files:
+                license_files.append(lic_posix)
 
     opt_deps = types.MappingProxyType(
         {
@@ -236,7 +269,7 @@ def _parse_project_metadata(
         ),
         license_expression=license_expr,
         license_text=license_text,
-        license_files=tuple(str(f) for f in license_files),
+        license_files=tuple(license_files),
         authors=tuple(
             types.MappingProxyType({str(k): str(v) for k, v in a.items()})
             for a in project_table.get("authors", ())

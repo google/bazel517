@@ -16,7 +16,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 import io
 import pathlib
 import subprocess
@@ -46,7 +45,7 @@ _EXCLUDED_DIRS: Final[frozenset[str]] = frozenset(
 
 def _git_tracked_files(
     project_root: pathlib.Path,
-) -> Sequence[pathlib.Path] | None:
+) -> set[pathlib.Path] | None:
     if not (project_root / ".git").exists():
         return None
     try:
@@ -59,21 +58,21 @@ def _git_tracked_files(
     except FileNotFoundError:
         return None
 
-    files: list[pathlib.Path] = []
+    files: set[pathlib.Path] = set()
     for raw in proc.stdout.split(b"\0"):
         if not raw:
             continue
         p = project_root / raw.decode("utf-8")
         if p.is_file():
-            files.append(p)
-    return tuple(sorted(files))
+            files.add(p)
+    return files
 
 
 def _fallback_walk_files(
     project_root: pathlib.Path,
-) -> Sequence[pathlib.Path]:
-    files: list[pathlib.Path] = []
-    for path in sorted(project_root.rglob("*")):
+) -> set[pathlib.Path]:
+    files: set[pathlib.Path] = set()
+    for path in project_root.rglob("*"):
         if not path.is_file():
             continue
         rel_parts = path.relative_to(project_root).parts
@@ -83,8 +82,8 @@ def _fallback_walk_files(
             continue
         if path.suffix in {".pyc", ".pyo"}:
             continue
-        files.append(path)
-    return tuple(files)
+        files.add(path)
+    return files
 
 
 def build_source_distribution(
@@ -103,9 +102,11 @@ def build_source_distribution(
     files = _git_tracked_files(cfg.project_root) or _fallback_walk_files(
         cfg.project_root
     )
+    for lic_file in cfg.metadata.license_files:
+        files.add(cfg.project_root / lic_file)
 
     with tarfile.open(sdist_path, mode="w:gz", format=tarfile.PAX_FORMAT) as tf:
-        for src_path in files:
+        for src_path in sorted(files):
             rel_posix = src_path.relative_to(cfg.project_root).as_posix()
             tf.add(src_path, arcname=f"{base_prefix}/{rel_posix}", recursive=False)
 

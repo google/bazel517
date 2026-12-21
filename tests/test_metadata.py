@@ -73,6 +73,7 @@ maintainers = [{ name = "Maintainer One" }]
             "",
             (
                 "Description-Content-Type: text/plain",
+                "License: Notice",
                 "License-File: LICENSE",
                 "License-File: NOTICE",
                 "Inline readme",
@@ -84,6 +85,7 @@ maintainers = [{ name = "Maintainer One" }]
             "",
             (
                 "Description-Content-Type: text/plain",
+                "License: Extra",
                 "License-File: LICENSE",
                 "License-File: EXTRA_LICENSE",
                 "Inline default ct",
@@ -158,3 +160,42 @@ dev = ["pytest>=8", "ruff>=0.9 ; python_version >= '3.11'"]
             "(python_version >= '3.11') and extra == \"dev\"\n"
         )
         assert expected_ruff_req in pkg_info
+
+
+def test_sdist_license_files_glob_expansion_and_deduplication(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    proj = tmp_path / "proj"
+    (proj / "licenses" / "nested").mkdir(parents=True)
+    (proj / "licenses" / "MIT.txt").write_text("MIT\n", encoding="utf-8")
+    (proj / "licenses" / "nested" / "APACHE.txt").write_text(
+        "Apache\n", encoding="utf-8"
+    )
+    (proj / "pyproject.toml").write_text(
+        """
+[project]
+name = "globpkg"
+version = "1.0.0"
+license-files = ["licenses/*", "licenses/**/*.txt"]
+""",
+        encoding="utf-8",
+    )
+    # Run from a different working directory via load_sdist_config to ensure
+    # globs and files resolve relative to project_root, not CWD.
+    monkeypatch.chdir(tmp_path)
+    cfg = bazel517._config.load_sdist_config(project_root=proj)
+    assert cfg.metadata.license_files == (
+        "licenses/MIT.txt",
+        "licenses/nested/APACHE.txt",
+    )
+
+    sdist_out = tmp_path / "sdist_out"
+    sdist_name = bazel517._sdist.build_source_distribution(cfg, sdist_out)
+    with tarfile.open(sdist_out / sdist_name, "r:gz") as tf:
+        pkg_info_member = tf.extractfile("globpkg-1.0.0/PKG-INFO")
+        assert pkg_info_member is not None
+        pkg_info = pkg_info_member.read().decode("utf-8")
+        assert "License-File: licenses/MIT.txt\n" in pkg_info
+        assert "License-File: licenses/nested/APACHE.txt\n" in pkg_info
+        assert "licenses/nested\n" not in pkg_info
