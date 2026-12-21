@@ -163,3 +163,30 @@ version = {version!r}
     assert "." not in name_part
     assert name_part == name_part.lower()
     assert ver_part == f"{major}.{minor}.{patch}.post1"
+
+
+def test_build_sdist_includes_untracked_and_excluded_license_files(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    proj = tmp_path / "untracked_repo"
+    proj.mkdir()
+    (proj / "pyproject.toml").write_text(
+        '[project]\nname = "licpkg"\nversion = "1.0.0"\nlicense-files = ["LICENSE"]\n',
+        encoding="utf-8",
+    )
+    (proj / "LICENSE").write_text("License text\n", encoding="utf-8")
+
+    subprocess.run(["git", "init", "-q"], cwd=proj, check=True)
+    subprocess.run(["git", "add", "pyproject.toml"], cwd=proj, check=True)
+
+    monkeypatch.chdir(proj)
+    sdist_dir = tmp_path / "sdist_out"
+    sdist_name = bazel517.build_sdist(str(sdist_dir))
+    with tarfile.open(sdist_dir / sdist_name, "r:gz") as tf:
+        names = set(tf.getnames())
+        assert "licpkg-1.0.0/pyproject.toml" in names
+        assert "licpkg-1.0.0/LICENSE" in names
+        pkg_info_member = tf.extractfile("licpkg-1.0.0/PKG-INFO")
+        assert pkg_info_member is not None
+        assert "License-File: LICENSE\n" in pkg_info_member.read().decode("utf-8")

@@ -52,6 +52,41 @@ import bazel517
             ValueError,
             r"Unsupported \[project\]\.readme value",
         ),
+        (
+            '[project]\nname = "pkg"\nversion = "1.0"\nlicense-files = [""]\n',
+            ValueError,
+            r"Invalid \[project\]\.license-files path",
+        ),
+        (
+            '[project]\nname = "pkg"\nversion = "1.0"\n'
+            'license-files = ["../LICENSE"]\n',
+            ValueError,
+            r"Invalid \[project\]\.license-files path",
+        ),
+        (
+            '[project]\nname = "pkg"\nversion = "1.0"\n'
+            'license-files = ["/etc/passwd"]\n',
+            ValueError,
+            r"Invalid \[project\]\.license-files path",
+        ),
+        (
+            '[project]\nname = "pkg"\nversion = "1.0"\n'
+            'license-files = ["missing/*.txt"]\n',
+            FileNotFoundError,
+            r"\[project\]\.license-files pattern matched no files",
+        ),
+        (
+            '[project]\nname = "pkg"\nversion = "1.0"\n'
+            'license = { file = "../LICENSE" }\n',
+            ValueError,
+            r"Invalid \[project\]\.license\.file path",
+        ),
+        (
+            '[project]\nname = "pkg"\nversion = "1.0"\n'
+            'license = { file = "MISSING" }\n',
+            FileNotFoundError,
+            "MISSING",
+        ),
     ],
 )
 def test_invalid_sdist_pyproject_configs(
