@@ -22,6 +22,10 @@ import csv
 import hashlib
 import io
 
+from packaging.markers import Marker
+from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
+
 from . import _config
 
 
@@ -90,17 +94,20 @@ def format_core_metadata(metadata: _config.ProjectMetadata) -> str:
     for dep in metadata.dependencies:
         lines.append(f"Requires-Dist: {dep}")
 
-    for extra, extra_deps in metadata.optional_dependencies.items():
+    extras: set[str] = set()
+    for name, extra_deps in metadata.optional_dependencies.items():
+        extra = canonicalize_name(name, validate=True)
+        if extra in extras:
+            raise ValueError(f"Duplicate extra name after normalization: {extra}")
+        extras.add(extra)
         lines.append(f"Provides-Extra: {extra}")
         for dep in extra_deps:
-            if ";" in dep:
-                req_part, marker_part = dep.split(";", 1)
-                req_clean = req_part.strip()
-                marker_clean = marker_part.strip()
-                combined_marker = f'({marker_clean}) and extra == "{extra}"'
-                lines.append(f"Requires-Dist: {req_clean}; {combined_marker}")
-            else:
-                lines.append(f'Requires-Dist: {dep}; extra == "{extra}"')
+            requirement = Requirement(dep)
+            marker = f'extra == "{extra}"'
+            if requirement.marker is not None:
+                marker = f"({requirement.marker}) and {marker}"
+            requirement.marker = Marker(marker)
+            lines.append(f"Requires-Dist: {requirement}")
 
     header_block = "\n".join(lines) + "\n"
     if metadata.readme is not None:
