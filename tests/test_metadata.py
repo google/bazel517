@@ -18,9 +18,11 @@ from collections.abc import Sequence
 import pathlib
 import tarfile
 
+from packaging.requirements import Requirement
 import pytest
 
 import bazel517
+from bazel517 import _config, _metadata
 
 
 @pytest.mark.parametrize(
@@ -154,7 +156,44 @@ dev = ["pytest>=8", "ruff>=0.9 ; python_version >= '3.11'"]
         assert "Requires-Dist: torch>=2.11\n" in pkg_info
         assert 'Requires-Dist: pytest>=8; extra == "dev"\n' in pkg_info
         expected_ruff_req = (
-            "Requires-Dist: ruff>=0.9; "
-            "(python_version >= '3.11') and extra == \"dev\"\n"
+            'Requires-Dist: ruff>=0.9; python_version >= "3.11" and extra == "dev"\n'
         )
         assert expected_ruff_req in pkg_info
+
+
+@pytest.mark.parametrize(
+    "url", ["https://example.org/a.whl", "https://example.org/a;b.whl"]
+)
+@pytest.mark.parametrize(
+    "marker", ["", ' ; python_version < "3" or os_name == "posix"']
+)
+def test_optional_direct_url(url: str, marker: str) -> None:
+    metadata = _config.ProjectMetadata(
+        name="example",
+        version="1",
+        optional_dependencies={"Dev_Test": (f"dep @ {url}{marker}",)},
+    )
+    lines = _metadata.format_core_metadata(metadata).splitlines()
+    [value] = [
+        line.removeprefix("Requires-Dist: ")
+        for line in lines
+        if line.startswith("Requires-Dist: ")
+    ]
+    req = Requirement(value)
+    assert req.url == url
+    assert "Provides-Extra: dev-test" in lines
+    assert req.marker is not None
+    env = {"python_version": "3.12", "os_name": "posix", "extra": "dev-test"}
+    assert req.marker.evaluate(env)
+    assert not req.marker.evaluate({**env, "extra": "", "python_version": "2.7"})
+    assert req.marker.evaluate({**env, "os_name": "nt"}) == (not marker)
+
+
+def test_conflicting_extra_names() -> None:
+    metadata = _config.ProjectMetadata(
+        name="example",
+        version="1",
+        optional_dependencies={"Dev_Test": (), "dev-test": ()},
+    )
+    with pytest.raises(ValueError, match="dev-test"):
+        _metadata.format_core_metadata(metadata)
