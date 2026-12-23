@@ -56,6 +56,7 @@ def format_core_metadata(metadata: _config.ProjectMetadata) -> str:
         f"Name: {metadata.name}",
         f"Version: {metadata.version}",
     ]
+    lines.extend(f"Dynamic: {header}" for header in metadata.dynamic_headers)
     if metadata.description:
         summary = " ".join(metadata.description.splitlines()).strip()
         lines.append(f"Summary: {summary}")

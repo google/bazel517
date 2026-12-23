@@ -38,6 +38,22 @@ import bazel517
             r"Missing required \[project\]\.version",
         ),
         (
+            '[project]\nname = "pkg"\nversion = "1.0"\ndynamic = ["version"]\n',
+            ValueError,
+            "Unsupported dynamic sdist field",
+        ),
+        (
+            '[project]\nname = "pkg"\nversion = "1.0"\ndynamic = "dependencies"\n',
+            ValueError,
+            "must be a list of field names",
+        ),
+        (
+            '[project]\nname = "pkg"\nversion = "1.0"\ndependencies = []\n'
+            'dynamic = ["dependencies"]\n',
+            ValueError,
+            "cannot be both static and dynamic",
+        ),
+        (
             '[project]\nname = "pkg"\nversion = "not-a-pep440-version"\n',
             ValueError,
             "Invalid version",
