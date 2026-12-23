@@ -163,3 +163,47 @@ version = {version!r}
     assert "." not in name_part
     assert name_part == name_part.lower()
     assert ver_part == f"{major}.{minor}.{patch}.post1"
+
+
+@pytest.mark.parametrize(
+    ("dynamic", "expected"),
+    [
+        ([], []),
+        (["scripts", "gui-scripts", "entry-points"], []),
+        (["dependencies"], ["Requires-Dist"]),
+        (["optional-dependencies"], ["Provides-Extra", "Requires-Dist"]),
+        (
+            ["dependencies", "optional-dependencies"],
+            ["Requires-Dist", "Provides-Extra"],
+        ),
+        (
+            ["description", "readme"],
+            ["Summary", "Description", "Description-Content-Type"],
+        ),
+    ],
+)
+def test_sdist_dynamic_headers(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    dynamic: list[str],
+    expected: list[str],
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    static_deps = (
+        'dependencies = ["requests"]\n' if "dependencies" not in dynamic else ""
+    )
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "pkg"\nversion = "1.0"\n'
+        f"dynamic = {dynamic!r}\n{static_deps}",
+        encoding="utf-8",
+    )
+    name = bazel517.build_sdist("dist")
+    with tarfile.open(tmp_path / "dist" / name) as archive:
+        info = archive.extractfile("pkg-1.0/PKG-INFO")
+        assert info is not None
+        headers = info.read().decode().splitlines()
+        if static_deps:
+            assert "Requires-Dist: requests" in headers
+        assert [line for line in headers if line.startswith("Dynamic:")] == [
+            f"Dynamic: {field}" for field in expected
+        ]

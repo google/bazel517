@@ -92,6 +92,7 @@ class ProjectMetadata:
     optional_dependencies: Mapping[str, tuple[str, ...]] = dataclasses.field(
         default_factory=lambda: _EMPTY_OPT_DEPS
     )
+    dynamic_headers: tuple[str, ...] = ()
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -191,6 +192,42 @@ def _parse_readme(
     raise ValueError(f"Unsupported [project].readme value: {raw_readme!r}")
 
 
+# PEP 621 project keys can correspond to several PEP 643 metadata fields.
+_DYNAMIC_HEADERS = {
+    # Entry points are recorded in a separate wheel file, not PKG-INFO.
+    "scripts": (),
+    "gui-scripts": (),
+    "entry-points": (),
+    "description": ("Summary",),
+    "readme": ("Description", "Description-Content-Type"),
+    "requires-python": ("Requires-Python",),
+    "license": ("License", "License-Expression"),
+    "license-files": ("License-File",),
+    "authors": ("Author", "Author-email"),
+    "maintainers": ("Maintainer", "Maintainer-email"),
+    "keywords": ("Keywords",),
+    "classifiers": ("Classifier",),
+    "urls": ("Project-URL",),
+    "dependencies": ("Requires-Dist",),
+    "optional-dependencies": ("Provides-Extra", "Requires-Dist"),
+}
+
+
+def _dynamic_headers(project: Mapping[str, Any]) -> tuple[str, ...]:
+    dynamic = project.get("dynamic", [])
+    if not isinstance(dynamic, list):
+        raise ValueError("[project].dynamic must be a list of field names")
+    headers: dict[str, None] = {}
+    for field in dynamic:
+        if not isinstance(field, str) or field not in _DYNAMIC_HEADERS:
+            raise ValueError(f"Unsupported dynamic sdist field: {field!r}")
+        if field in project:
+            raise ValueError(f"Field {field!r} cannot be both static and dynamic")
+        for header in _DYNAMIC_HEADERS[field]:
+            headers[header] = None
+    return tuple(headers)
+
+
 def _parse_project_metadata(
     project_root: pathlib.Path,
     project_table: Mapping[str, Any],
@@ -227,6 +264,7 @@ def _parse_project_metadata(
     return ProjectMetadata(
         name=str(project_table["name"]),
         version=normalized_version,
+        dynamic_headers=_dynamic_headers(project_table),
         description=str(project_table.get("description", "")),
         readme=readme,
         requires_python=(
