@@ -107,6 +107,8 @@ def build_source_distribution(
     with tarfile.open(sdist_path, mode="w:gz", format=tarfile.PAX_FORMAT) as tf:
         for src_path in files:
             rel_posix = src_path.relative_to(cfg.project_root).as_posix()
+            if rel_posix == "PKG-INFO":
+                continue  # Regenerated below, even when repacking an sdist.
             tf.add(src_path, arcname=f"{base_prefix}/{rel_posix}", recursive=False)
 
         pkg_info_bytes = _metadata.format_core_metadata(cfg.metadata).encode("utf-8")
