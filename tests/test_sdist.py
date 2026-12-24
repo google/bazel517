@@ -121,6 +121,28 @@ def test_build_sdist_git_tracked_missing_git_binary_and_corrupt_git_repo(
         bazel517.build_sdist(str(tmp_path / "sdist_corrupt"))
 
 
+def test_sdist_replaces_only_root_pkg_info(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "demo"\nversion = "2.0"\n', encoding="utf-8"
+    )
+    (tmp_path / "PKG-INFO").write_text("Version: 1.0\n", encoding="utf-8")
+    fixtures = tmp_path / "fixtures"
+    fixtures.mkdir()
+    (fixtures / "PKG-INFO").write_text("fixture", encoding="utf-8")
+
+    out = tmp_path / "dist"
+    with tarfile.open(out / bazel517.build_sdist(str(out))) as archive:
+        name = "demo-2.0/PKG-INFO"
+        assert archive.getnames().count(name) == 1
+        metadata = archive.extractfile(name)
+        assert metadata is not None
+        assert b"Version: 2.0" in metadata.read().splitlines()
+        assert "demo-2.0/fixtures/PKG-INFO" in archive.getnames()
+
+
 @hypothesis.settings(
     max_examples=25,
     # Each example creates directories and writes a `.tar.gz` archive on disk,
