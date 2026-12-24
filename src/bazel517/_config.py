@@ -54,10 +54,11 @@ def version_filename_component(version: str) -> str:
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class Readme:
-    """Parsed README text and MIME content-type."""
+    """Parsed README and its source file, if any."""
 
     text: str
     content_type: str
+    path: pathlib.Path | None = None
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -166,6 +167,7 @@ def _parse_readme(
     if isinstance(raw_readme, str):
         readme_path = project_root / raw_readme
         return Readme(
+            path=readme_path,
             text=readme_path.read_text(encoding="utf-8"),
             content_type=_infer_readme_content_type(readme_path),
         )
@@ -179,6 +181,7 @@ def _parse_readme(
                 else _infer_readme_content_type(readme_path)
             )
             return Readme(
+                path=readme_path,
                 text=readme_path.read_text(encoding="utf-8"),
                 content_type=content_type,
             )
