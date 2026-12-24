@@ -104,6 +104,18 @@ def build_source_distribution(
         cfg.project_root
     )
 
+    # Rebuilding metadata from an unpacked sdist needs the declared README,
+    # even when it was generated locally and isn't tracked by Git.
+    readme = cfg.metadata.readme
+    if (
+        readme is not None
+        and readme.path is not None
+        and readme.path.is_relative_to(cfg.project_root)
+        and ".." not in readme.path.parts
+        and readme.path not in files
+    ):
+        files = sorted((*files, readme.path))
+
     with tarfile.open(sdist_path, mode="w:gz", format=tarfile.PAX_FORMAT) as tf:
         for src_path in files:
             rel_posix = src_path.relative_to(cfg.project_root).as_posix()

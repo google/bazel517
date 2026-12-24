@@ -60,6 +60,45 @@ def test_build_sdist_walk_fallback_excludes_ignored_dirs_and_bytecode(
         assert "walkpkg-1.0.0/bazel-bin/ignored.so" not in names
 
 
+@pytest.mark.parametrize(
+    "readme",
+    ['"docs/guide.md"', '{file = "docs/guide.md", content-type = "text/markdown"}'],
+)
+@pytest.mark.parametrize("tracked", [False, True])
+def test_repack_sdist_with_declared_readme(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    readme: str,
+    tracked: bool,
+) -> None:
+    project = tmp_path / "project"
+    (project / "docs").mkdir(parents=True)
+    monkeypatch.chdir(project)
+    (project / "pyproject.toml").write_text(
+        f'[project]\nname = "example"\nversion = "1.0"\nreadme = {readme}\n',
+        encoding="utf-8",
+    )
+    (project / "docs/guide.md").write_text("Hello\n", encoding="utf-8")
+    (project / "docs/notes.md").write_text("Unrelated\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-q"], check=True)
+    subprocess.run(["git", "add", "pyproject.toml"], check=True)
+    if tracked:
+        subprocess.run(["git", "add", "docs/guide.md"], check=True)
+
+    first = tmp_path / "first"
+    name = bazel517.build_sdist(str(first))
+    with tarfile.open(first / name) as tf:
+        assert tf.getnames().count("example-1.0/docs/guide.md") == 1
+        assert "example-1.0/docs/notes.md" not in tf.getnames()
+        tf.extractall(tmp_path / "unpacked", filter="data")
+
+    monkeypatch.chdir(tmp_path / "unpacked/example-1.0")
+    second = tmp_path / "second"
+    assert bazel517.build_sdist(str(second)) == name
+    with tarfile.open(second / name) as tf:
+        assert tf.getnames().count("example-1.0/docs/guide.md") == 1
+
+
 def test_build_sdist_git_tracked_missing_git_binary_and_corrupt_git_repo(
     tmp_path: pathlib.Path,
     monkeypatch: pytest.MonkeyPatch,
