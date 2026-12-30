@@ -38,7 +38,6 @@ _EXCLUDED_DIRS: Final[frozenset[str]] = frozenset(
         ".pytest_cache",
         ".ruff_cache",
         "__pycache__",
-        "build",
         "dist",
     }
 )
@@ -77,6 +76,14 @@ def _fallback_walk_files(
         if not path.is_file():
             continue
         rel_parts = path.relative_to(project_root).parts
+        # A source tree can keep Bazel rules under build/. Preserve those
+        # definitions when repacking an sdist without the original Git index.
+        if (
+            "build" in rel_parts
+            and path.name not in {"BUILD", "BUILD.bazel"}
+            and path.suffix != ".bzl"
+        ):
+            continue
         if any(
             part in _EXCLUDED_DIRS or part.startswith("bazel-") for part in rel_parts
         ):

@@ -31,6 +31,47 @@ def test_get_requires_for_build_sdist() -> None:
     assert bazel517.get_requires_for_build_sdist({"opt": "1"}) == []
 
 
+@pytest.mark.parametrize("build_file", ["BUILD", "BUILD.bazel"])
+def test_repack_sdist_preserves_bazel_definitions_in_build(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    build_file: str,
+) -> None:
+    project = tmp_path / "source"
+    (project / "build").mkdir(parents=True)
+    monkeypatch.chdir(project)
+    (project / "pyproject.toml").write_text(
+        '[project]\nname = "example"\nversion = "1.0"\n', encoding="utf-8"
+    )
+    (project / "build" / build_file).write_text(
+        'exports_files(["rules.bzl"])\n', encoding="utf-8"
+    )
+    (project / "build" / "rules.bzl").write_text("ANSWER = 42\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-q"], check=True)
+    subprocess.run(["git", "add", "."], check=True)
+
+    first = tmp_path / "first"
+    name = bazel517.build_sdist(str(first))
+    with tarfile.open(first / name, "r:gz") as tf:
+        assert "example-1.0/build/rules.bzl" in tf.getnames()
+        tf.extractall(tmp_path / "unpacked", filter="data")
+
+    unpacked = tmp_path / "unpacked" / "example-1.0"
+    monkeypatch.chdir(unpacked)
+    # Keep ignoring generated files and other excluded directories.
+    (unpacked / "build" / "generated.o").touch()
+    (unpacked / "build" / "bazel-out").mkdir()
+    (unpacked / "build" / "bazel-out" / "generated.bzl").touch()
+    second = tmp_path / "second"
+    repacked = bazel517.build_sdist(str(second))
+    with tarfile.open(second / repacked, "r:gz") as tf:
+        names = set(tf.getnames())
+        assert f"example-1.0/build/{build_file}" in names
+        assert "example-1.0/build/rules.bzl" in names
+        assert "example-1.0/build/generated.o" not in names
+        assert "example-1.0/build/bazel-out/generated.bzl" not in names
+
+
 def test_build_sdist_walk_fallback_excludes_ignored_dirs_and_bytecode(
     tmp_path: pathlib.Path,
     monkeypatch: pytest.MonkeyPatch,
